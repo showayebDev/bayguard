@@ -16,6 +16,21 @@ Open the operator console at [http://localhost:3000](http://localhost:3000), the
 bun run test
 ```
 
+Run the browser-based UI suite with:
+
+```sh
+bunx playwright install chromium
+bun run test:e2e
+```
+
+Use `bun run test:e2e:headed` to run the same suite in a visible Chromium
+window. The suite exercises all telemetry directions and vehicle types, audit
+filter values, operator commands, controller feedback buttons, junction
+selection, and the concurrency check.
+
+The Playwright suite starts its own server on port `43173` with an isolated
+temporary SQLite database. Set `PLAYWRIGHT_PORT` to use a different port.
+
 The application uses `bay-interlock.sqlite` by default. Set `DB_FILE_NAME` to use a different SQLite file.
 
 ## 1. Architecture & Concurrency Strategy

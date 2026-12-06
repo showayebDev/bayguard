@@ -2,7 +2,10 @@
   "name": "bayguard",
   "version": "1.0.50",
   "scripts": {
+    "typecheck": "bunx tsc --noEmit",
     "test": "bun test",
+    "test:e2e": "playwright test",
+    "test:e2e:headed": "playwright test --headed",
     "dev": "bun run --watch src/index.ts",
     "start": "bun run src/index.ts",
     "db:push": "drizzle-kit push"
@@ -16,6 +19,7 @@
     "elysia": "^2.0.0-rc.7"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "bun-types": "latest",
     "drizzle-kit": "^1.0.0-rc.6"
   },
