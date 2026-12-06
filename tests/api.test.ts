@@ -43,6 +43,14 @@ sqlite.exec(`
     last_sequence_no INTEGER NOT NULL DEFAULT 0,
     updated_at INTEGER NOT NULL
   );
+  CREATE TABLE active_vehicles (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    junction_id TEXT NOT NULL REFERENCES junctions(id) ON DELETE CASCADE,
+    vehicle_id TEXT NOT NULL,
+    vehicle_type TEXT NOT NULL,
+    direction TEXT NOT NULL,
+    arrived_at INTEGER NOT NULL
+  );
   CREATE TABLE telemetry_events (
     event_id TEXT PRIMARY KEY NOT NULL,
     junction_id TEXT NOT NULL REFERENCES junctions(id) ON DELETE CASCADE,
@@ -71,6 +79,7 @@ sqlite.exec(`
 function resetDatabase() {
   sqlite.exec(`
     DELETE FROM telemetry_events;
+    DELETE FROM active_vehicles;
     DELETE FROM audit_logs;
     DELETE FROM junction_queues;
     DELETE FROM junctions;
@@ -156,6 +165,7 @@ describe("junction API routes", () => {
     expect(response.status).toBe(200);
     expect(body.junction.id).toBe("junction-a");
     expect(body.queues).toHaveLength(4);
+    expect(body.active_vehicles).toEqual([]);
 
     const missing = await request("/junctions/missing");
     expect(missing.status).toBe(404);
@@ -242,6 +252,215 @@ describe("telemetry API route", () => {
     const invalid = await request("/telemetry/events", "POST", { event_id: "" });
     expect(invalid.status).toBe(422);
   });
+
+  test("clearance removes the matching vehicle and recomputes queue priority", async () => {
+    const truck = await request(
+      "/telemetry/events",
+      "POST",
+      telemetryBody({
+        event_id: "truck-arrived",
+        vehicle_id: "truck-1",
+        vehicle_type: "TRUCK",
+        sequence_no: 1,
+      })
+    );
+    expect(truck.status).toBe(200);
+
+    const emergency = await request(
+      "/telemetry/events",
+      "POST",
+      telemetryBody({
+        event_id: "emergency-arrived",
+        vehicle_id: "emergency-1",
+        vehicle_type: "EMERGENCY",
+        sequence_no: 2,
+      })
+    );
+    expect(emergency.status).toBe(200);
+
+    const cleared = await request(
+      "/telemetry/events",
+      "POST",
+      telemetryBody({
+        event_id: "emergency-cleared",
+        vehicle_id: "emergency-1",
+        vehicle_type: "EMERGENCY",
+        event_type: "VEHICLE_CLEARED",
+        sequence_no: 3,
+      })
+    );
+    expect(cleared.status).toBe(200);
+
+    const state = await request("/junctions/junction-a");
+    const { queues } = await state.json();
+    const north = queues.find(
+      (queue: { direction: string }) => queue.direction === "NORTH"
+    );
+    expect(north.queueCount).toBe(1);
+    expect(north.highestPriorityVehicle).toBe("TRUCK");
+  });
+
+  test("rejects unknown clearances and duplicate active vehicle arrivals", async () => {
+    const unknownClearBody = telemetryBody({
+      event_id: "unknown-clear",
+      event_type: "VEHICLE_CLEARED",
+    });
+    const unknownClear = await request(
+      "/telemetry/events",
+      "POST",
+      unknownClearBody
+    );
+    expect(unknownClear.status).toBe(409);
+    expect((await unknownClear.json()).code).toBe("VEHICLE_NOT_QUEUED");
+
+    const unknownClearRetry = await request(
+      "/telemetry/events",
+      "POST",
+      unknownClearBody
+    );
+    expect(unknownClearRetry.status).toBe(409);
+    expect((await unknownClearRetry.json()).code).toBe(
+      "EVENT_PREVIOUSLY_REJECTED"
+    );
+
+    const arrival = await request(
+      "/telemetry/events",
+      "POST",
+      telemetryBody({ event_id: "first-arrival" })
+    );
+    expect(arrival.status).toBe(200);
+
+    const duplicateVehicle = await request(
+      "/telemetry/events",
+      "POST",
+      telemetryBody({ event_id: "duplicate-arrival", sequence_no: 2 })
+    );
+    expect(duplicateVehicle.status).toBe(409);
+    expect((await duplicateVehicle.json()).code).toBe("VEHICLE_ALREADY_QUEUED");
+
+    const state = await request("/junctions/junction-a");
+    const { queues } = await state.json();
+    const north = queues.find(
+      (queue: { direction: string }) => queue.direction === "NORTH"
+    );
+    expect(north.queueCount).toBe(1);
+  });
+
+  test("fails closed when a persisted queue count has no matching vehicle records", async () => {
+    sqlite.exec(
+      "UPDATE junction_queues SET queue_count = 1, highest_priority_vehicle = 'EMERGENCY' WHERE direction = 'NORTH'"
+    );
+
+    const response = await request(
+      "/telemetry/events",
+      "POST",
+      telemetryBody({ event_id: "legacy-queue-arrival" })
+    );
+    expect(response.status).toBe(409);
+    expect((await response.json()).code).toBe("QUEUE_RECONCILIATION_REQUIRED");
+
+    const state = await request("/junctions/junction-a");
+    const { queues } = await state.json();
+    const north = queues.find(
+      (queue: { direction: string }) => queue.direction === "NORTH"
+    );
+    expect(north.queueCount).toBe(1);
+    expect(north.highestPriorityVehicle).toBe("EMERGENCY");
+  });
+
+  test("serializes concurrent telemetry events for the same junction", async () => {
+    const responses = await Promise.all(
+      Array.from({ length: 8 }, (_, index) =>
+        request(
+          "/telemetry/events",
+          "POST",
+          telemetryBody({
+            event_id: `concurrent-${index}`,
+            vehicle_id: `vehicle-${index}`,
+            sequence_no: index + 1,
+          })
+        )
+      )
+    );
+
+    expect(responses.map((response) => response.status)).toEqual(
+      Array(8).fill(200)
+    );
+    const state = await request("/junctions/junction-a");
+    const { queues } = await state.json();
+    const north = queues.find(
+      (queue: { direction: string }) => queue.direction === "NORTH"
+    );
+    expect(north.queueCount).toBe(8);
+  });
+
+  test("rolls back vehicle, queue, telemetry, and audit writes together", async () => {
+    sqlite.exec(`
+      CREATE TRIGGER reject_arrival_audit
+      BEFORE INSERT ON audit_logs
+      WHEN NEW.event_type = 'VEHICLE_ARRIVED'
+      BEGIN
+        SELECT RAISE(ABORT, 'injected audit failure');
+      END;
+    `);
+
+    let failureObserved = false;
+    try {
+      const response = await request(
+        "/telemetry/events",
+        "POST",
+        telemetryBody({ event_id: "atomic-arrival" })
+      );
+      failureObserved = response.status >= 500;
+    } catch {
+      failureObserved = true;
+    } finally {
+      sqlite.exec("DROP TRIGGER reject_arrival_audit;");
+    }
+    expect(failureObserved).toBe(true);
+
+    const state = await request("/junctions/junction-a");
+    const { queues } = await state.json();
+    const north = queues.find(
+      (queue: { direction: string }) => queue.direction === "NORTH"
+    );
+    expect(north.queueCount).toBe(0);
+    expect(
+      sqlite.query("SELECT COUNT(*) AS count FROM active_vehicles").get()
+    ).toEqual({ count: 0 });
+    expect(
+      sqlite.query(
+        "SELECT COUNT(*) AS count FROM telemetry_events WHERE event_id = 'atomic-arrival'"
+      ).get()
+    ).toEqual({ count: 0 });
+    expect(
+      sqlite.query(
+        "SELECT COUNT(*) AS count FROM audit_logs WHERE event_type = 'VEHICLE_ARRIVED'"
+      ).get()
+    ).toEqual({ count: 0 });
+  });
+
+  test("serializes operator commands and controller acknowledgements", async () => {
+    const [command, acknowledgement] = await Promise.all([
+      request("/junctions/junction-a/commands", "POST", {
+        command: "MANUAL_GREEN_REQUEST",
+        command_id: "concurrent-manual",
+        direction: "NORTH",
+      }),
+      request("/controller/ack", "POST", {
+        junction_id: "junction-a",
+        response: "ACK",
+      }),
+    ]);
+
+    expect(command.status).toBe(200);
+    expect(acknowledgement.status).toBe(200);
+
+    const stateResponse = await request("/junctions/junction-a");
+    const { junction } = await stateResponse.json();
+    expect(junction.mode).toBe("MANUAL");
+    expect(junction.actualSignals).toEqual(junction.desiredSignals);
+  });
 });
 
 describe("controller API route", () => {
@@ -279,12 +498,26 @@ describe("controller API route", () => {
     expect(timeout.status).toBe(200);
     expect((await timeout.json()).status).toBe("TIMEOUT_DEGRADED");
 
+    sqlite.exec(
+      `UPDATE junctions
+       SET actual_signals = '{"NORTH":"GREEN","SOUTH":"RED","EAST":"RED","WEST":"RED"}'
+       WHERE id = 'junction-a'`
+    );
     const failSafe = await request("/controller/ack", "POST", {
       junction_id: "junction-a",
       response: "OFFLINE",
     });
     expect(failSafe.status).toBe(200);
-    expect((await failSafe.json()).status).toBe("FAIL_SAFE_TRIGGERED");
+    const failSafeBody = await failSafe.json();
+    expect(failSafeBody.status).toBe("FAIL_SAFE_TRIGGERED");
+    expect(failSafeBody.junction.mode).toBe("DEGRADED");
+    expect(failSafeBody.junction.desiredSignals).toEqual({
+      NORTH: "RED",
+      SOUTH: "RED",
+      EAST: "RED",
+      WEST: "RED",
+    });
+    expect(failSafeBody.junction.actualSignals.NORTH).toBe("GREEN");
 
     const missingJunction = await request("/controller/ack", "POST", {
       junction_id: "missing",
@@ -305,7 +538,9 @@ describe("stream API route", () => {
     const response = await request("/stream?junction_id=junction-a");
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toContain("text/event-stream");
-    expect(await readFirstStreamEvent(response)).toContain("event: state");
+    const firstEvent = await readFirstStreamEvent(response);
+    expect(firstEvent).toContain("event: state");
+    expect(firstEvent).toContain('"active_vehicles":[]');
 
     const missing = await request("/stream?junction_id=missing");
     expect(missing.status).toBe(200);

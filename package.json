@@ -8,7 +8,9 @@
     "test:e2e:headed": "playwright test --headed",
     "dev": "bun run --watch src/index.ts",
     "start": "bun run src/index.ts",
-    "db:push": "drizzle-kit push"
+    "db:push": "drizzle-kit push",
+    "docker:build": "docker build -t bayguard .",
+    "docker:run": "docker run -p 3000:3000 bayguard"
   },
   "dependencies": {
     "@elysia/cors": "^2.0.0-rc.1",

@@ -945,6 +945,7 @@
         DIRECTIONS.map((direction) => [direction, 1])
       );
       let currentJunctionId = "junction-a";
+      let currentActiveVehicles = [];
       let eventSource;
       let historyTimer;
 
@@ -991,6 +992,20 @@
         return data;
       }
 
+      async function withButtonLoading(button, loadingText, action) {
+        const label = button.textContent;
+        button.disabled = true;
+        button.textContent = loadingText;
+        button.setAttribute("aria-busy", "true");
+        try {
+          return await action();
+        } finally {
+          button.disabled = false;
+          button.textContent = label;
+          button.removeAttribute("aria-busy");
+        }
+      }
+
       function signalClass(color) {
         if (color === "GREEN") return "lamp--green";
         if (color === "YELLOW") return "lamp--yellow";
@@ -1000,6 +1015,7 @@
       function renderState(payload) {
         const junction = payload.junction;
         if (!junction) return;
+        currentActiveVehicles = payload.active_vehicles || [];
 
         if (Array.isArray(payload.junctions)) {
           const select = element("junctionSelect");
@@ -1121,19 +1137,46 @@
         const direction = element("simDirection").value;
         const vehicleType = element("simVehicleType").value;
         const sequenceNo = sequenceByDirection[direction]++;
+        const queuedVehicle =
+          eventType === "VEHICLE_CLEARED"
+            ? currentActiveVehicles.find(
+                (vehicle) => vehicle.direction === direction
+              )
+            : null;
+        if (eventType === "VEHICLE_CLEARED" && !queuedVehicle) {
+          throw new Error(`No active vehicle is queued at ${direction}`);
+        }
+        const vehicleId =
+          queuedVehicle?.vehicleId ??
+          `${vehicleType.slice(0, 3)}-${crypto.randomUUID().slice(0, 8)}`;
+        const eventVehicleType = queuedVehicle?.vehicleType ?? vehicleType;
         await requestJson(`${API_BASE}/telemetry/events`, {
           method: "POST",
           body: JSON.stringify({
             event_id: crypto.randomUUID(),
             junction_id: currentJunctionId,
-            vehicle_id: `${vehicleType.slice(0, 3)}-${crypto.randomUUID().slice(0, 8)}`,
-            vehicle_type: vehicleType,
+            vehicle_id: vehicleId,
+            vehicle_type: eventVehicleType,
             direction,
             event_type: eventType,
             sequence_no: sequenceNo,
             timestamp: new Date().toISOString(),
           }),
         });
+        if (eventType === "VEHICLE_ARRIVED") {
+          currentActiveVehicles = [
+            ...currentActiveVehicles,
+            {
+              vehicleId,
+              vehicleType: eventVehicleType,
+              direction,
+            },
+          ];
+        } else {
+          currentActiveVehicles = currentActiveVehicles.filter(
+            (vehicle) => vehicle.vehicleId !== vehicleId
+          );
+        }
       }
 
       async function sendCommand(command) {
@@ -1250,6 +1293,10 @@
         if (direction) params.set("direction", direction);
         if (eventType) params.set("event_type", eventType);
 
+        const tableBody = element("auditTableBody");
+        tableBody.setAttribute("aria-busy", "true");
+        tableBody.innerHTML =
+          '<tr><td class="table-empty" colspan="7">Loading audit history…</td></tr>';
         try {
           const data = await requestJson(
             `${API_BASE}/junctions/${encodeURIComponent(currentJunctionId)}/history?${params}`
@@ -1268,11 +1315,15 @@
                 </tr>`
             )
             .join("");
-          element("auditTableBody").innerHTML =
+          tableBody.innerHTML =
             rows ||
             '<tr><td class="table-empty" colspan="7">No audit entries match these filters</td></tr>';
         } catch (error) {
+          tableBody.innerHTML =
+            '<tr><td class="table-empty" colspan="7">Could not load audit history</td></tr>';
           showError(`Could not load audit history: ${errorMessage(error)}`);
+        } finally {
+          tableBody.removeAttribute("aria-busy");
         }
       }
 
@@ -1290,18 +1341,22 @@
       });
       element("createJunctionForm").addEventListener("submit", async (event) => {
         event.preventDefault();
+        const form = event.currentTarget;
+        const submitButton = form.querySelector('button[type="submit"]');
         try {
-          const data = await requestJson(`${API_BASE}/junctions`, {
-            method: "POST",
-            body: JSON.stringify({
-              id: element("newJunctionId").value.trim(),
-              name: element("newJunctionName").value.trim(),
-            }),
+          await withButtonLoading(submitButton, "Creating…", async () => {
+            const data = await requestJson(`${API_BASE}/junctions`, {
+              method: "POST",
+              body: JSON.stringify({
+                id: element("newJunctionId").value.trim(),
+                name: element("newJunctionName").value.trim(),
+              }),
+            });
+            currentJunctionId = data.junction.id;
+            form.reset();
+            connectStream(currentJunctionId);
+            showStatus(`Created junction ${currentJunctionId}`);
           });
-          currentJunctionId = data.junction.id;
-          element("createJunctionForm").reset();
-          connectStream(currentJunctionId);
-          showStatus(`Created junction ${currentJunctionId}`);
         } catch (error) {
           showError(`Could not create junction: ${errorMessage(error)}`);
         }
@@ -1309,7 +1364,9 @@
       document.querySelectorAll("[data-telemetry]").forEach((button) => {
         button.addEventListener("click", async () => {
           try {
-            await sendTelemetry(button.dataset.telemetry);
+            await withButtonLoading(button, "Sending…", () =>
+              sendTelemetry(button.dataset.telemetry)
+            );
           } catch (error) {
             showError(`Telemetry request failed: ${errorMessage(error)}`);
           }
@@ -1318,7 +1375,9 @@
       document.querySelectorAll("[data-command]").forEach((button) => {
         button.addEventListener("click", async () => {
           try {
-            await sendCommand(button.dataset.command);
+            await withButtonLoading(button, "Sending…", () =>
+              sendCommand(button.dataset.command)
+            );
           } catch (error) {
             showError(`Operator command failed: ${errorMessage(error)}`);
           }
@@ -1327,7 +1386,9 @@
       document.querySelectorAll("[data-controller]").forEach((button) => {
         button.addEventListener("click", async () => {
           try {
-            await sendControllerFeedback(button.dataset.controller);
+            await withButtonLoading(button, "Sending…", () =>
+              sendControllerFeedback(button.dataset.controller)
+            );
           } catch (error) {
             showError(`Controller feedback failed: ${errorMessage(error)}`);
           }

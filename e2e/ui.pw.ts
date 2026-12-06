@@ -270,6 +270,38 @@ test.describe("BayInterlock operator console", () => {
     ).toBeEnabled();
   });
 
+  test("shows pending telemetry requests and prevents duplicate clicks", async ({
+    page,
+  }) => {
+    let releaseRequest = () => {};
+    const requestGate = new Promise<void>((resolve) => {
+      releaseRequest = resolve;
+    });
+    await page.route("**/api/telemetry/events", async (route) => {
+      await requestGate;
+      await route.continue();
+    });
+
+    await page.goto("/");
+    const arrivalButton = page.locator(
+      '[data-telemetry="VEHICLE_ARRIVED"]'
+    );
+
+    try {
+      await arrivalButton.click();
+      await expect(arrivalButton).toBeDisabled();
+      await expect(arrivalButton).toHaveText("Sending…");
+      await expect(arrivalButton).toHaveAttribute("aria-busy", "true");
+    } finally {
+      releaseRequest();
+    }
+
+    await expect(arrivalButton).toBeEnabled();
+    await expect(arrivalButton).toHaveText("Vehicle arrived");
+    await expect(page.locator("#card-NORTH .queue-count")).toHaveText("1");
+    await page.unroute("**/api/telemetry/events");
+  });
+
   test("keeps the console within a mobile viewport", async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto("/");

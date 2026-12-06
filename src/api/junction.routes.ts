@@ -1,7 +1,8 @@
 import { Elysia, t } from "elysia";
-import { and, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import { db } from "../db/db";
 import {
+  activeVehicles,
   auditLogs,
   junctionQueues,
   junctions,
@@ -9,7 +10,10 @@ import {
   type JunctionMode,
   type SignalMap,
 } from "../db/schema";
+import { junctionRunner } from "../engine/runner";
 import {
+  ActiveVehicleResponseExample,
+  ActiveVehicleResponseSchema,
   AuditLogResponseExample,
   AuditLogResponseSchema,
   ErrorResponseSchema,
@@ -151,6 +155,7 @@ export const junctionRoutes = new Elysia({ prefix: "/junctions" })
     },
     async ({ body, status }) => {
       const normalizedId = body.id.trim().toLowerCase();
+      return junctionRunner.withJunctionLock(normalizedId, async () => {
       const trimmedName = body.name.trim();
       const actor = body.operator_id?.trim() || "OPERATOR";
       const controllerStatus = body.initial_controller_status ?? "ONLINE";
@@ -240,6 +245,7 @@ export const junctionRoutes = new Elysia({ prefix: "/junctions" })
         junction: result.junction,
         queues: result.queues,
       });
+      });
     }
   )
   .get(
@@ -255,12 +261,14 @@ export const junctionRoutes = new Elysia({ prefix: "/junctions" })
           ok: t.Literal(true),
           junction: JunctionResponseSchema,
           queues: t.Array(JunctionQueueResponseSchema),
+          active_vehicles: t.Array(ActiveVehicleResponseSchema),
         }, {
           examples: [
             {
               ok: true,
               junction: JunctionResponseExample,
               queues: [JunctionQueueResponseExample],
+              active_vehicles: [ActiveVehicleResponseExample],
             },
           ],
         }),
@@ -287,7 +295,18 @@ export const junctionRoutes = new Elysia({ prefix: "/junctions" })
         .from(junctionQueues)
         .where(eq(junctionQueues.junctionId, id));
 
-      return { ok: true, junction, queues };
+      const activeVehicleRows = await db
+        .select()
+        .from(activeVehicles)
+        .where(eq(activeVehicles.junctionId, id))
+        .orderBy(asc(activeVehicles.id));
+
+      return {
+        ok: true,
+        junction,
+        queues,
+        active_vehicles: activeVehicleRows,
+      };
     }
   )
   .post(
@@ -346,7 +365,8 @@ export const junctionRoutes = new Elysia({ prefix: "/junctions" })
           "Submit operator intent (MANUAL_GREEN_REQUEST or RETURN_TO_AUTOMATIC) with safety arbitration",
       },
     },
-    async ({ params: { id }, body, status }) => {
+    async ({ params: { id }, body, status }) =>
+      junctionRunner.withJunctionLock(id, async () => {
       const commandId = body.command_id ?? crypto.randomUUID();
       const actor = body.operator_id ?? "OPERATOR";
       const now = new Date();
@@ -632,7 +652,7 @@ export const junctionRoutes = new Elysia({ prefix: "/junctions" })
         command_id: commandId,
         junction: updated,
       };
-    }
+      })
   )
   .get(
     "/:id/history",

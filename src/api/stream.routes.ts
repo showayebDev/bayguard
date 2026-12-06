@@ -1,7 +1,12 @@
 import { Elysia, t } from "elysia";
-import { desc, eq } from "drizzle-orm";
+import { asc, desc, eq } from "drizzle-orm";
 import { db } from "../db/db";
-import { auditLogs, junctionQueues, junctions } from "../db/schema";
+import {
+  activeVehicles,
+  auditLogs,
+  junctionQueues,
+  junctions,
+} from "../db/schema";
 
 const STREAM_INTERVAL_MS = 500;
 
@@ -65,6 +70,12 @@ export const streamRoutes = new Elysia({ prefix: "/stream" }).get(
               .from(junctionQueues)
               .where(eq(junctionQueues.junctionId, activeJunction.id));
 
+            const vehicles = await db
+              .select()
+              .from(activeVehicles)
+              .where(eq(activeVehicles.junctionId, activeJunction.id))
+              .orderBy(asc(activeVehicles.id));
+
             const recentLogs = await db
               .select()
               .from(auditLogs)
@@ -76,8 +87,11 @@ export const streamRoutes = new Elysia({ prefix: "/stream" }).get(
             const queueSig = queues
               .map((q) => `${q.direction}:${q.queueCount}:${q.lastSequenceNo}`)
               .join("|");
+            const vehicleSig = vehicles
+              .map((vehicle) => `${vehicle.vehicleId}:${vehicle.direction}:${vehicle.vehicleType}`)
+              .join("|");
             const latestLogId = recentLogs[0]?.id ?? 0;
-            const fingerprint = `${activeJunction.id}:${activeJunction.version}:${activeJunction.phase}:${activeJunction.mode}:${activeJunction.controllerStatus}:${queueSig}:${latestLogId}:${allJunctions.length}`;
+            const fingerprint = `${activeJunction.id}:${activeJunction.version}:${activeJunction.phase}:${activeJunction.mode}:${activeJunction.controllerStatus}:${queueSig}:${vehicleSig}:${latestLogId}:${allJunctions.length}`;
 
             if (force || fingerprint !== lastFingerprint) {
               lastFingerprint = fingerprint;
@@ -87,6 +101,7 @@ export const streamRoutes = new Elysia({ prefix: "/stream" }).get(
                 junctions: allJunctions,
                 junction: activeJunction,
                 queues,
+                active_vehicles: vehicles,
                 recent_logs: recentLogs,
               });
             }

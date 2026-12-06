@@ -61,6 +61,15 @@ export const JunctionQueueResponseExample = {
   updatedAt: "2026-12-06T13:59:55.000Z",
 };
 
+export const ActiveVehicleResponseExample = {
+  id: 1,
+  junctionId: "junction-a",
+  vehicleId: "vehicle-42",
+  vehicleType: "TRUCK",
+  direction: "NORTH",
+  arrivedAt: "2026-12-06T13:58:00.000Z",
+};
+
 export const AuditLogResponseExample = {
   id: 1,
   junctionId: "junction-a",
@@ -124,6 +133,20 @@ export const JunctionQueueResponseSchema = t.Object({
   lastSequenceNo: t.Number(),
   updatedAt: t.Date(),
 }, { examples: [JunctionQueueResponseExample] });
+
+export const ActiveVehicleResponseSchema = t.Object({
+  id: t.Number(),
+  junctionId: t.String(),
+  vehicleId: t.String(),
+  vehicleType: t.Union([
+    t.Literal("EMERGENCY"),
+    t.Literal("TRUCK"),
+    t.Literal("FORKLIFT"),
+    t.Literal("EMPLOYEE_VEHICLE"),
+  ]),
+  direction: DirectionSchema,
+  arrivedAt: t.Date(),
+}, { examples: [ActiveVehicleResponseExample] });
 
 export const AuditLogResponseSchema = t.Object({
   id: t.Number(),

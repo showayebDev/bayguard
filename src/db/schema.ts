@@ -75,6 +75,30 @@ export const junctionQueues = sqliteTable(
   ],
 );
 
+export const activeVehicles = sqliteTable(
+  "active_vehicles",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    junctionId: text("junction_id")
+      .notNull()
+      .references(() => junctions.id, { onDelete: "cascade" }),
+    vehicleId: text("vehicle_id").notNull(),
+    vehicleType: text("vehicle_type").$type<VehicleType>().notNull(),
+    direction: text("direction").$type<Direction>().notNull(),
+    arrivedAt: integer("arrived_at", { mode: "timestamp" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("active_vehicles_junction_vehicle_idx").on(
+      table.junctionId,
+      table.vehicleId,
+    ),
+    index("active_vehicles_junction_direction_idx").on(
+      table.junctionId,
+      table.direction,
+    ),
+  ],
+);
+
 export const telemetryEvents = sqliteTable(
   "telemetry_events",
   {
@@ -137,6 +161,9 @@ export type NewJunction = typeof junctions.$inferInsert;
 
 export type JunctionQueue = typeof junctionQueues.$inferSelect;
 export type NewJunctionQueue = typeof junctionQueues.$inferInsert;
+
+export type ActiveVehicle = typeof activeVehicles.$inferSelect;
+export type NewActiveVehicle = typeof activeVehicles.$inferInsert;
 
 export type TelemetryEvent = typeof telemetryEvents.$inferSelect;
 export type NewTelemetryEvent = typeof telemetryEvents.$inferInsert;

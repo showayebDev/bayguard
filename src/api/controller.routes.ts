@@ -2,6 +2,7 @@ import { Elysia, t } from "elysia";
 import { and, eq } from "drizzle-orm";
 import { db } from "../db/db";
 import { auditLogs, junctions, type SignalMap } from "../db/schema";
+import { junctionRunner } from "../engine/runner";
 import {
   ErrorResponseSchema,
   JunctionResponseExample,
@@ -93,7 +94,8 @@ export const controllerRoutes = new Elysia({ prefix: "/controller" })
         "Simulate physical PLC controller feedback (ACK, NACK, OFFLINE, DELAYED_ACK)",
     },
   },
-  async ({ body, status }) => {
+  async ({ body, status }) =>
+    junctionRunner.withJunctionLock(body.junction_id, async () => {
     const now = new Date();
 
     const [junction] = await db
@@ -268,8 +270,9 @@ export const controllerRoutes = new Elysia({ prefix: "/controller" })
         metadata: { command_id: commandId, delay_ms: delayMs },
       });
 
-      setTimeout(async () => {
-        try {
+      setTimeout(() => {
+        void junctionRunner.withJunctionLock(body.junction_id, async () => {
+          try {
           const [latest] = await db
             .select()
             .from(junctions)
@@ -311,9 +314,10 @@ export const controllerRoutes = new Elysia({ prefix: "/controller" })
             summary: `Delayed controller ACK completed after ${delayMs}ms; actualSignals synced`,
             metadata: { command_id: commandId, delay_ms: delayMs },
           });
-        } catch (err) {
-          console.error("Failed to apply delayed controller ACK:", err);
-        }
+          } catch (err) {
+            console.error("Failed to apply delayed controller ACK:", err);
+          }
+        });
       }, delayMs);
 
       return status(202, {
@@ -380,5 +384,5 @@ export const controllerRoutes = new Elysia({ prefix: "/controller" })
       status: "FAIL_SAFE_TRIGGERED",
       junction: failedSafe,
     };
-  }
+    })
 );

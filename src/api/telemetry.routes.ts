@@ -2,12 +2,14 @@ import { Elysia, t } from "elysia";
 import { and, eq } from "drizzle-orm";
 import { db } from "../db/db";
 import {
+  activeVehicles,
   auditLogs,
   junctionQueues,
   junctions,
   telemetryEvents,
 } from "../db/schema";
 import { junctionRunner } from "../engine/runner";
+import { VEHICLE_PRIORITY_WEIGHTS } from "../domain/scorer";
 import { ErrorResponseSchema } from "./schemas/response.schemas";
 
 const TelemetryBodySchema = t.Object({
@@ -73,6 +75,10 @@ type TelemetryResult =
   | {
       kind: "not_found";
       body: { ok: false; error: string };
+    }
+  | {
+      kind: "conflict";
+      body: { ok: false; code: string; error: string };
     };
 
 export const telemetry = new Elysia({ prefix: "/telemetry" })
@@ -135,6 +141,7 @@ export const telemetry = new Elysia({ prefix: "/telemetry" })
       ]),
       400: ErrorResponseSchema,
       404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
     },
     detail: {
       tags: ["Telemetry"],
@@ -150,16 +157,38 @@ export const telemetry = new Elysia({ prefix: "/telemetry" })
     }
 
     let emergencyArrival = false;
-    const result = await junctionRunner.withJunctionLock(
-      junctionId,
-      async (): Promise<TelemetryResult> => {
-        const [existingEvent] = await db
+    const result = await junctionRunner.withJunctionLock(junctionId, async () =>
+      db.transaction((tx): TelemetryResult => {
+        const existingEvent = tx
           .select()
           .from(telemetryEvents)
           .where(eq(telemetryEvents.eventId, body.event_id))
-          .limit(1);
+          .get();
 
         if (existingEvent) {
+          if (existingEvent.processingStatus === "REJECTED") {
+            return {
+              kind: "conflict",
+              body: {
+                ok: false,
+                code: "EVENT_PREVIOUSLY_REJECTED",
+                error:
+                  "This event ID was previously rejected; correct the event and submit it with a new event_id",
+              },
+            };
+          }
+
+          if (existingEvent.processingStatus === "OUT_OF_ORDER_IGNORED") {
+            return {
+              kind: "ok" as const,
+              body: {
+                ok: true,
+                status: "OUT_OF_ORDER_IGNORED",
+                event_id: body.event_id,
+              },
+            };
+          }
+
           return {
             kind: "ok" as const,
             body: {
@@ -171,11 +200,11 @@ export const telemetry = new Elysia({ prefix: "/telemetry" })
           };
         }
 
-        const [junction] = await db
+        const junction = tx
           .select()
           .from(junctions)
           .where(eq(junctions.id, junctionId))
-          .limit(1);
+          .get();
 
         if (!junction) {
           return {
@@ -187,7 +216,7 @@ export const telemetry = new Elysia({ prefix: "/telemetry" })
           };
         }
 
-        const [queueRow] = await db
+        const queueRow = tx
           .select()
           .from(junctionQueues)
           .where(
@@ -196,7 +225,7 @@ export const telemetry = new Elysia({ prefix: "/telemetry" })
               eq(junctionQueues.direction, body.direction)
             )
           )
-          .limit(1);
+          .get();
 
         if (!queueRow) {
           return {
@@ -209,7 +238,7 @@ export const telemetry = new Elysia({ prefix: "/telemetry" })
         }
 
         if (body.sequence_no <= queueRow.lastSequenceNo) {
-          await db.insert(telemetryEvents).values({
+          tx.insert(telemetryEvents).values({
             eventId: body.event_id,
             junctionId,
             vehicleId: body.vehicle_id,
@@ -219,9 +248,9 @@ export const telemetry = new Elysia({ prefix: "/telemetry" })
             sequenceNo: body.sequence_no,
             eventTimestamp: parsedTime,
             processingStatus: "OUT_OF_ORDER_IGNORED",
-          });
+          }).run();
 
-          await db.insert(auditLogs).values({
+          tx.insert(auditLogs).values({
             junctionId,
             eventType: "TELEMETRY_OUT_OF_ORDER",
             direction: body.direction,
@@ -229,7 +258,7 @@ export const telemetry = new Elysia({ prefix: "/telemetry" })
             actor: "TELEMETRY_INGEST",
             summary: `Ignored out-of-order seq ${body.sequence_no} (last: ${queueRow.lastSequenceNo}) for ${body.vehicle_id}`,
             metadata: { event_id: body.event_id, sequence_no: body.sequence_no },
-          });
+          }).run();
 
           return {
             kind: "ok" as const,
@@ -241,44 +270,187 @@ export const telemetry = new Elysia({ prefix: "/telemetry" })
           };
         }
 
-        const delta = body.event_type === "VEHICLE_ARRIVED" ? 1 : -1;
-        const nextCount = Math.max(0, queueRow.queueCount + delta);
-        const priorityRank = {
-          EMERGENCY: 4,
-          TRUCK: 3,
-          FORKLIFT: 2,
-          EMPLOYEE_VEHICLE: 1,
-        };
+        const trackedVehicles = tx
+          .select()
+          .from(activeVehicles)
+          .where(
+            and(
+              eq(activeVehicles.junctionId, junctionId),
+              eq(activeVehicles.direction, body.direction)
+            )
+          )
+          .all();
 
-        let nextHighest = queueRow.highestPriorityVehicle;
-        if (nextCount === 0) {
-          nextHighest = null;
-        } else if (body.event_type === "VEHICLE_ARRIVED") {
-          if (
-            !nextHighest ||
-            priorityRank[body.vehicle_type] > priorityRank[nextHighest]
-          ) {
-            nextHighest = body.vehicle_type;
-          }
+        if (queueRow.queueCount !== trackedVehicles.length) {
+          const error =
+            `Queue count for ${body.direction} does not match tracked vehicle records; reconcile this queue before processing telemetry`;
+          tx.insert(telemetryEvents).values({
+            eventId: body.event_id,
+            junctionId,
+            vehicleId: body.vehicle_id,
+            vehicleType: body.vehicle_type,
+            direction: body.direction,
+            eventType: body.event_type,
+            sequenceNo: body.sequence_no,
+            eventTimestamp: parsedTime,
+            processingStatus: "REJECTED",
+          }).run();
+
+          tx.insert(auditLogs).values({
+            junctionId,
+            eventType: "TELEMETRY_REJECTED",
+            direction: body.direction,
+            mode: junction.mode,
+            actor: "TELEMETRY_INGEST",
+            summary: error,
+            metadata: {
+              event_id: body.event_id,
+              queue_count: queueRow.queueCount,
+              tracked_vehicle_count: trackedVehicles.length,
+              reason: "QUEUE_RECONCILIATION_REQUIRED",
+            },
+          }).run();
+
+          return {
+            kind: "conflict",
+            body: {
+              ok: false,
+              code: "QUEUE_RECONCILIATION_REQUIRED",
+              error,
+            },
+          };
         }
 
-        await db
-          .update(junctionQueues)
+        const activeVehicle = tx
+          .select()
+          .from(activeVehicles)
+          .where(
+            and(
+              eq(activeVehicles.junctionId, junctionId),
+              eq(activeVehicles.vehicleId, body.vehicle_id)
+            )
+          )
+          .get();
+
+        const rejection =
+          body.event_type === "VEHICLE_ARRIVED"
+            ? activeVehicle
+              ? {
+                  code: "VEHICLE_ALREADY_QUEUED",
+                  error: `Vehicle '${body.vehicle_id}' is already queued at ${activeVehicle.direction}`,
+                }
+              : null
+            : !activeVehicle
+              ? {
+                  code: "VEHICLE_NOT_QUEUED",
+                  error: `Vehicle '${body.vehicle_id}' is not currently queued`,
+                }
+              : activeVehicle.direction !== body.direction ||
+                  activeVehicle.vehicleType !== body.vehicle_type
+                ? {
+                    code: "VEHICLE_DETAILS_MISMATCH",
+                    error: `Clearance details do not match queued vehicle '${body.vehicle_id}'`,
+                  }
+                : null;
+
+        if (rejection) {
+          tx.insert(telemetryEvents).values({
+            eventId: body.event_id,
+            junctionId,
+            vehicleId: body.vehicle_id,
+            vehicleType: body.vehicle_type,
+            direction: body.direction,
+            eventType: body.event_type,
+            sequenceNo: body.sequence_no,
+            eventTimestamp: parsedTime,
+            processingStatus: "REJECTED",
+          }).run();
+
+          tx.insert(auditLogs).values({
+            junctionId,
+            eventType: "TELEMETRY_REJECTED",
+            direction: body.direction,
+            mode: junction.mode,
+            actor: "TELEMETRY_INGEST",
+            summary: rejection.error,
+            metadata: {
+              event_id: body.event_id,
+              vehicle_id: body.vehicle_id,
+              sequence_no: body.sequence_no,
+              reason: rejection.code,
+            },
+          }).run();
+
+          return {
+            kind: "conflict",
+            body: { ok: false, ...rejection },
+          };
+        }
+
+        if (body.event_type === "VEHICLE_ARRIVED") {
+          tx.insert(activeVehicles).values({
+            junctionId,
+            vehicleId: body.vehicle_id,
+            vehicleType: body.vehicle_type,
+            direction: body.direction,
+            arrivedAt: parsedTime,
+          }).run();
+        } else {
+          tx.delete(activeVehicles)
+            .where(
+              and(
+                eq(activeVehicles.junctionId, junctionId),
+                eq(activeVehicles.vehicleId, body.vehicle_id)
+              )
+            )
+            .run();
+        }
+
+        const directionVehicles = tx
+          .select()
+          .from(activeVehicles)
+          .where(
+            and(
+              eq(activeVehicles.junctionId, junctionId),
+              eq(activeVehicles.direction, body.direction)
+            )
+          )
+          .all();
+        const delta = body.event_type === "VEHICLE_ARRIVED" ? 1 : -1;
+        const nextCount = Math.max(0, queueRow.queueCount + delta);
+        const priorityByRank = [...directionVehicles].sort(
+          (a, b) =>
+            VEHICLE_PRIORITY_WEIGHTS[b.vehicleType] -
+            VEHICLE_PRIORITY_WEIGHTS[a.vehicleType]
+        );
+        const isFullyTracked = nextCount === directionVehicles.length;
+        const nextHighest =
+          nextCount === 0
+            ? null
+            : isFullyTracked
+              ? priorityByRank[0]?.vehicleType ?? null
+              : queueRow.highestPriorityVehicle;
+        const oldestTrackedArrival = directionVehicles
+          .map((vehicle) => vehicle.arrivedAt)
+          .sort((a, b) => a.getTime() - b.getTime())[0];
+
+        tx.update(junctionQueues)
           .set({
             queueCount: nextCount,
             highestPriorityVehicle: nextHighest,
             oldestArrivalAt:
-              body.event_type === "VEHICLE_ARRIVED" && queueRow.queueCount === 0
-                ? parsedTime
-                : nextCount === 0
+              nextCount === 0
                 ? null
-                : queueRow.oldestArrivalAt,
+                : isFullyTracked
+                  ? oldestTrackedArrival ?? parsedTime
+                  : queueRow.oldestArrivalAt ?? parsedTime,
             lastSequenceNo: body.sequence_no,
             updatedAt: new Date(),
           })
-          .where(eq(junctionQueues.id, queueRow.id));
+          .where(eq(junctionQueues.id, queueRow.id))
+          .run();
 
-        await db.insert(telemetryEvents).values({
+        tx.insert(telemetryEvents).values({
           eventId: body.event_id,
           junctionId,
           vehicleId: body.vehicle_id,
@@ -288,9 +460,9 @@ export const telemetry = new Elysia({ prefix: "/telemetry" })
           sequenceNo: body.sequence_no,
           eventTimestamp: parsedTime,
           processingStatus: "APPLIED",
-        });
+        }).run();
 
-        await db.insert(auditLogs).values({
+        tx.insert(auditLogs).values({
           junctionId,
           eventType: body.event_type,
           direction: body.direction,
@@ -303,7 +475,7 @@ export const telemetry = new Elysia({ prefix: "/telemetry" })
             sequence_no: body.sequence_no,
             queue_count: nextCount,
           },
-        });
+        }).run();
 
         emergencyArrival =
           body.event_type === "VEHICLE_ARRIVED" &&
@@ -318,11 +490,15 @@ export const telemetry = new Elysia({ prefix: "/telemetry" })
             queue_count: nextCount,
           },
         };
-      }
+      })
     );
 
     if (result.kind === "not_found") {
       return status(404, result.body);
+    }
+
+    if (result.kind === "conflict") {
+      return status(409, result.body);
     }
 
     if (emergencyArrival) {
