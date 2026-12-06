@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import type { Direction } from "../src/db/schema";
 import {
   ALL_RED_SIGNALS,
+  assertNoConflictingGreens,
+  buildSingleDirectionSignals,
   evaluateJunctionTick,
   triggerEmergencyPreemption,
   type JunctionDomainState,
@@ -90,6 +92,28 @@ describe("direction scoring", () => {
 });
 
 describe("junction state machine", () => {
+  test("rejects conflicting green signals", () => {
+    expect(() =>
+      assertNoConflictingGreens({
+        NORTH: "GREEN",
+        SOUTH: "RED",
+        EAST: "GREEN",
+        WEST: "RED",
+      })
+    ).toThrow(/SAFETY VIOLATION/);
+    expect(() =>
+      assertNoConflictingGreens({
+        NORTH: "GREEN",
+        SOUTH: "GREEN",
+        EAST: "RED",
+        WEST: "RED",
+      })
+    ).toThrow(/SAFETY VIOLATION/);
+    expect(() =>
+      assertNoConflictingGreens(buildSingleDirectionSignals("NORTH", "GREEN"))
+    ).not.toThrow();
+  });
+
   test("preempts green only through yellow and all-red clearance", () => {
     const greenState = createState({
       phase: "GREEN",
@@ -138,6 +162,44 @@ describe("junction state machine", () => {
         (signal) => signal === "GREEN"
       )
     ).toHaveLength(1);
+  });
+
+  test("emergency preemption overrides a manual green and clears its TTL", () => {
+    const manualState = createState({
+      mode: "MANUAL",
+      phase: "GREEN",
+      activeDirection: "SOUTH",
+      targetDirection: "SOUTH",
+      desiredSignals: buildSingleDirectionSignals("SOUTH", "GREEN"),
+      overrideExpiresAt: new Date(now.getTime() + 25_000),
+    });
+
+    const result = triggerEmergencyPreemption(manualState, "WEST", now);
+
+    expect(result.nextState.mode).toBe("EMERGENCY");
+    expect(result.nextState.phase).toBe("YELLOW");
+    expect(result.nextState.desiredSignals.SOUTH).toBe("YELLOW");
+    expect(result.nextState.desiredSignals.WEST).toBe("RED");
+    expect(result.nextState.targetDirection).toBe("WEST");
+    expect(result.nextState.overrideExpiresAt).toBeNull();
+  });
+
+  test("expires manual overrides and resumes automatic mode", () => {
+    const expiredManual = createState({
+      mode: "MANUAL",
+      phase: "GREEN",
+      activeDirection: "NORTH",
+      desiredSignals: buildSingleDirectionSignals("NORTH", "GREEN"),
+      overrideExpiresAt: new Date(now.getTime() - 100),
+      phaseEndsAt: new Date(now.getTime() + 5_000),
+    });
+
+    const result = evaluateJunctionTick(expiredManual, [], now);
+
+    expect(result.changed).toBe(true);
+    expect(result.nextState.mode).toBe("AUTOMATIC");
+    expect(result.nextState.overrideExpiresAt).toBeNull();
+    expect(result.auditEvents[0]?.eventType).toBe("MANUAL_OVERRIDE_EXPIRED");
   });
 
   test("moves to degraded all-red when a pending controller command times out", () => {

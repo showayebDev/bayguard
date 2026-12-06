@@ -67,6 +67,7 @@ const app = new Elysia()
     status: "ok",
     timestamp: new Date().toISOString(),
   }))
+  .get("/", () => Bun.file("public/index.html"))
   .use(api)
   .listen(3000);
 

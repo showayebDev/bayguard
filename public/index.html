@@ -1,0 +1,1345 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <title>BayInterlock | Junction operations</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --page: #141415;
+        --panel: #19191b;
+        --raised: #232325;
+        --deep: #0f0f10;
+        --line: rgba(237, 237, 237, 0.09);
+        --text: #ededed;
+        --secondary: #a1a1a6;
+        --muted: #89898f;
+        --accent: #d3a15e;
+        --accent-ink: #241a0e;
+        --green: #6fa17f;
+        --amber: #d3a15e;
+        --red: #bd6668;
+        --focus: #e1b979;
+        --radius-panel: 16px;
+        --radius-card: 12px;
+        --radius-control: 8px;
+        font-family: Inter, "Segoe UI", Arial, sans-serif;
+        font-synthesis: none;
+        text-rendering: optimizeLegibility;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        min-width: 320px;
+        min-height: 100vh;
+        margin: 0;
+        background: var(--page);
+        color: var(--text);
+        font-size: 14px;
+        line-height: 1.45;
+      }
+
+      button,
+      input,
+      select {
+        font: inherit;
+      }
+
+      button,
+      select {
+        cursor: pointer;
+      }
+
+      button:focus-visible,
+      input:focus-visible,
+      select:focus-visible {
+        outline: 2px solid var(--focus);
+        outline-offset: 2px;
+      }
+
+      .shell {
+        width: min(100% - 48px, 1520px);
+        margin: 24px auto 40px;
+      }
+
+      .stack {
+        display: grid;
+        gap: 24px;
+      }
+
+      .topbar,
+      .panel {
+        border: 1px solid var(--line);
+        border-radius: var(--radius-panel);
+        background: var(--panel);
+      }
+
+      .topbar {
+        min-height: 76px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 24px;
+        padding: 16px 20px;
+      }
+
+      .brand-block {
+        min-width: 210px;
+      }
+
+      .brand-name {
+        margin: 0;
+        font-size: 18px;
+        font-weight: 500;
+        line-height: 1.25;
+      }
+
+      .brand-caption {
+        margin: 4px 0 0;
+        color: var(--secondary);
+        font-size: 13px;
+      }
+
+      .topbar-tools,
+      .connection,
+      .junction-create,
+      .heading-state,
+      .signal-pair,
+      .queue-summary,
+      .filter-row {
+        display: flex;
+        align-items: center;
+      }
+
+      .topbar-tools {
+        justify-content: flex-end;
+        flex-wrap: wrap;
+        gap: 12px;
+      }
+
+      .connection {
+        gap: 8px;
+        color: var(--secondary);
+        white-space: nowrap;
+      }
+
+      .connection-dot,
+      .lamp {
+        flex: 0 0 auto;
+        display: inline-block;
+        border-radius: 50%;
+      }
+
+      .connection-dot {
+        width: 9px;
+        height: 9px;
+        background: var(--muted);
+      }
+
+      .connection-dot.is-connected {
+        background: var(--green);
+      }
+
+      .connection-dot.is-disconnected {
+        background: var(--red);
+      }
+
+      .junction-select,
+      .field {
+        min-height: 40px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius-control);
+        background: var(--raised);
+        color: var(--text);
+      }
+
+      .junction-select {
+        min-width: 220px;
+        padding: 0 32px 0 12px;
+      }
+
+      .junction-create {
+        gap: 8px;
+      }
+
+      .field {
+        width: 152px;
+        padding: 0 10px;
+      }
+
+      .field::placeholder {
+        color: var(--muted);
+        opacity: 1;
+      }
+
+      .btn {
+        min-height: 40px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        padding: 0 14px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius-control);
+        background: var(--raised);
+        color: var(--text);
+        font-size: 13px;
+        font-weight: 500;
+        line-height: 1.2;
+        transition: color 150ms ease, background-color 150ms ease, border-color 150ms ease;
+      }
+
+      .btn:hover:not(:disabled) {
+        background: #2b2b2e;
+        border-color: rgba(237, 237, 237, 0.16);
+      }
+
+      .btn:disabled {
+        cursor: not-allowed;
+        opacity: 0.55;
+      }
+
+      .btn-primary {
+        border-color: var(--accent);
+        background: var(--accent);
+        color: var(--accent-ink);
+      }
+
+      .btn-primary:hover:not(:disabled) {
+        border-color: #dfb879;
+        background: #dfb879;
+      }
+
+      .btn-danger {
+        color: #e8a4a5;
+      }
+
+      .notice {
+        min-height: 48px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 12px 16px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius-card);
+        background: var(--raised);
+      }
+
+      .notice-error {
+        border-color: rgba(189, 102, 104, 0.4);
+        color: #e8a4a5;
+      }
+
+      .notice-success {
+        border-color: rgba(111, 161, 127, 0.4);
+        color: #a8c8b0;
+      }
+
+      .notice-dismiss {
+        min-height: 28px;
+        padding: 0 8px;
+        border: 0;
+        background: transparent;
+        color: inherit;
+        font-size: 12px;
+      }
+
+      .hidden {
+        display: none !important;
+      }
+
+      .main-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 7fr) minmax(360px, 5fr);
+        gap: 24px;
+        align-items: stretch;
+      }
+
+      .panel {
+        min-width: 0;
+        padding: 20px;
+      }
+
+      .intersection-panel,
+      .control-panel,
+      .history-panel {
+        display: flex;
+        flex-direction: column;
+      }
+
+      .panel-heading {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 16px;
+        padding-bottom: 16px;
+        border-bottom: 1px solid var(--line);
+      }
+
+      .panel-title,
+      .junction-title {
+        margin: 0;
+        font-size: 18px;
+        font-weight: 500;
+        line-height: 1.35;
+      }
+
+      .junction-meta {
+        margin: 6px 0 0;
+        color: var(--secondary);
+        font-size: 13px;
+      }
+
+      .mono {
+        font-family: "IBM Plex Mono", "Cascadia Mono", Consolas, monospace;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .meta-value {
+        color: var(--text);
+      }
+
+      .heading-state {
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+
+      .state-badge {
+        min-height: 30px;
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 4px 9px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: var(--raised);
+        color: var(--secondary);
+        font-size: 12px;
+        font-weight: 500;
+        white-space: nowrap;
+      }
+
+      .state-badge--automatic,
+      .state-badge--online {
+        color: #a8c8b0;
+      }
+
+      .state-badge--manual {
+        color: #e1bd83;
+      }
+
+      .state-badge--emergency,
+      .state-badge--degraded,
+      .state-badge--offline {
+        color: #e8a4a5;
+      }
+
+      .state-badge--warning {
+        border-color: rgba(211, 161, 94, 0.42);
+        color: #e1bd83;
+      }
+
+      .intersection-grid {
+        width: min(100%, 620px);
+        margin: auto;
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 12px;
+        padding: 24px 0 8px;
+      }
+
+      .direction-card,
+      .interlock-core {
+        min-width: 0;
+        min-height: 148px;
+        padding: 12px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius-card);
+      }
+
+      .direction-card {
+        background: var(--deep);
+        text-align: center;
+      }
+
+      .direction-name {
+        margin: 0 0 12px;
+        color: var(--secondary);
+        font-size: 13px;
+        font-weight: 500;
+      }
+
+      .signal-pair {
+        justify-content: center;
+        gap: 20px;
+        margin-bottom: 12px;
+      }
+
+      .signal-reading {
+        min-width: 68px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 6px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+
+      .lamp {
+        width: 16px;
+        height: 16px;
+        border: 2px solid rgba(255, 255, 255, 0.12);
+        background: #414145;
+      }
+
+      .lamp--green {
+        border-color: rgba(111, 161, 127, 0.7);
+        background: var(--green);
+      }
+
+      .lamp--yellow {
+        border-color: rgba(211, 161, 94, 0.75);
+        background: var(--amber);
+      }
+
+      .lamp--red {
+        border-color: rgba(189, 102, 104, 0.72);
+        background: var(--red);
+      }
+
+      .queue-summary {
+        min-height: 32px;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 4px 8px;
+        border-top: 1px solid var(--line);
+        color: var(--secondary);
+        font-size: 12px;
+        text-align: left;
+      }
+
+      .queue-count {
+        color: var(--text);
+        font-size: 14px;
+      }
+
+      .queue-priority {
+        max-width: 116px;
+        overflow: hidden;
+        color: var(--muted);
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .interlock-core {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        background: var(--raised);
+        text-align: center;
+      }
+
+      .core-label {
+        color: var(--muted);
+        font-size: 12px;
+      }
+
+      .core-direction {
+        font-size: 16px;
+        font-weight: 500;
+      }
+
+      .sync-warning {
+        padding: 3px 7px;
+        border: 1px solid rgba(211, 161, 94, 0.42);
+        border-radius: 5px;
+        color: #e1bd83;
+        font-size: 12px;
+      }
+
+      .control-panel {
+        gap: 20px;
+      }
+
+      .control-group {
+        display: grid;
+        gap: 10px;
+      }
+
+      .control-group + .control-group {
+        padding-top: 16px;
+        border-top: 1px solid var(--line);
+      }
+
+      .group-heading {
+        margin: 0;
+        color: var(--secondary);
+        font-size: 13px;
+        font-weight: 500;
+      }
+
+      .group-description {
+        margin: -2px 0 0;
+        color: var(--muted);
+        font-size: 13px;
+      }
+
+      .control-row {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+      }
+
+      .control-row--four {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+
+      .control-row .btn {
+        width: 100%;
+      }
+
+      .stress-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 12px;
+        padding: 12px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius-card);
+        background: var(--raised);
+      }
+
+      .stress-copy {
+        min-width: 180px;
+        flex: 1;
+      }
+
+      .stress-title {
+        margin: 0;
+        font-size: 13px;
+        font-weight: 500;
+      }
+
+      .stress-description {
+        margin: 4px 0 0;
+        color: var(--secondary);
+        font-size: 12px;
+      }
+
+      .history-panel {
+        gap: 16px;
+      }
+
+      .history-heading {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 16px;
+      }
+
+      .filter-row {
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+
+      .filter-control {
+        min-height: 36px;
+        padding: 0 10px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius-control);
+        background: var(--raised);
+        color: var(--text);
+        font-size: 12px;
+      }
+
+      .filter-text {
+        width: 200px;
+      }
+
+      .table-wrap {
+        max-height: 340px;
+        overflow: auto;
+        border: 1px solid var(--line);
+        border-radius: var(--radius-card);
+      }
+
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        text-align: left;
+        font-size: 13px;
+      }
+
+      thead {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        background: var(--raised);
+        color: var(--secondary);
+      }
+
+      th,
+      td {
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--line);
+        vertical-align: top;
+      }
+
+      th {
+        font-weight: 500;
+        white-space: nowrap;
+      }
+
+      tbody tr:hover {
+        background: rgba(237, 237, 237, 0.035);
+      }
+
+      tbody tr:last-child td {
+        border-bottom: 0;
+      }
+
+      .table-meta {
+        color: var(--secondary);
+        white-space: nowrap;
+      }
+
+      .table-empty {
+        padding: 24px 12px;
+        color: var(--muted);
+        text-align: center;
+      }
+
+      @media (max-width: 1080px) {
+        .topbar {
+          align-items: flex-start;
+          flex-direction: column;
+        }
+
+        .topbar-tools {
+          width: 100%;
+          justify-content: flex-start;
+        }
+
+        .main-grid {
+          grid-template-columns: minmax(0, 1fr);
+        }
+
+        .intersection-grid {
+          margin: 0 auto;
+        }
+      }
+
+      @media (max-width: 680px) {
+        .shell {
+          width: min(100% - 32px, 1520px);
+          margin-top: 16px;
+        }
+
+        .stack,
+        .main-grid {
+          gap: 16px;
+        }
+
+        .topbar-tools,
+        .junction-create {
+          align-items: stretch;
+          flex-direction: column;
+        }
+
+        .junction-select,
+        .field,
+        .junction-create .btn {
+          width: 100%;
+        }
+
+        .panel {
+          padding: 16px;
+        }
+
+        .panel-heading,
+        .history-heading {
+          align-items: flex-start;
+          flex-direction: column;
+        }
+
+        .intersection-grid {
+          gap: 8px;
+          padding-top: 16px;
+        }
+
+        .direction-card,
+        .interlock-core {
+          min-height: 132px;
+          padding: 8px 4px;
+        }
+
+        .direction-name {
+          margin-bottom: 8px;
+        }
+
+        .signal-pair {
+          gap: 4px;
+          margin-bottom: 8px;
+        }
+
+        .signal-reading {
+          min-width: 56px;
+          font-size: 11px;
+        }
+
+        .queue-summary {
+          justify-content: center;
+          flex-wrap: wrap;
+          gap: 2px 6px;
+          padding: 4px 2px;
+        }
+
+        .queue-priority {
+          width: 100%;
+          max-width: none;
+          text-align: center;
+        }
+
+        .control-row--four {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+
+        .filter-row,
+        .filter-control,
+        .filter-text {
+          width: 100%;
+        }
+
+        .table-wrap {
+          max-height: 300px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="shell stack">
+      <header class="topbar">
+        <div class="brand-block">
+          <h1 class="brand-name">BayInterlock</h1>
+          <p class="brand-caption">Factory traffic control</p>
+        </div>
+        <div class="topbar-tools">
+          <div class="connection" aria-live="polite">
+            <span id="sseIndicator" class="connection-dot" aria-hidden="true"></span>
+            <span id="sseStatus">Connecting to live state</span>
+          </div>
+          <label>
+            <span class="hidden">Junction</span>
+            <select id="junctionSelect" class="junction-select" aria-label="Select junction">
+              <option value="junction-a">Junction A</option>
+            </select>
+          </label>
+          <form id="createJunctionForm" class="junction-create">
+            <input
+              id="newJunctionId"
+              class="field"
+              type="text"
+              required
+              minlength="2"
+              maxlength="64"
+              pattern="[a-zA-Z0-9_-]+"
+              placeholder="Junction ID"
+              aria-label="New junction ID"
+            />
+            <input
+              id="newJunctionName"
+              class="field"
+              type="text"
+              required
+              minlength="2"
+              maxlength="100"
+              placeholder="Junction name"
+              aria-label="New junction name"
+            />
+            <button type="submit" class="btn btn-primary">Add junction</button>
+          </form>
+        </div>
+      </header>
+
+      <div id="errorBanner" class="notice notice-error hidden" role="alert">
+        <span id="errorText"></span>
+        <button id="dismissBanner" class="notice-dismiss" type="button">Dismiss</button>
+      </div>
+      <div id="statusBanner" class="notice notice-success hidden" role="status"></div>
+
+      <div class="main-grid">
+        <section class="panel intersection-panel" aria-labelledby="activeJunctionTitle">
+          <div class="panel-heading">
+            <div>
+              <h2 id="activeJunctionTitle" class="junction-title">Junction A</h2>
+              <p class="junction-meta">
+                Phase <span id="phaseBadge" class="mono meta-value">IDLE</span>
+                <span aria-hidden="true">·</span>
+                Target <span id="targetDirBadge" class="mono meta-value">NONE</span>
+              </p>
+            </div>
+            <div class="heading-state">
+              <span id="modeBadge" class="state-badge state-badge--automatic">AUTOMATIC</span>
+              <span id="controllerBadge" class="state-badge state-badge--online">
+                PLC: ONLINE
+              </span>
+            </div>
+          </div>
+
+          <div class="intersection-grid" aria-label="Signal and queue state by direction">
+            <div aria-hidden="true"></div>
+            <article id="card-NORTH" class="direction-card"></article>
+            <div aria-hidden="true"></div>
+            <article id="card-WEST" class="direction-card"></article>
+            <div class="interlock-core">
+              <span class="core-label">Interlock state</span>
+              <span id="centerActiveDir" class="core-direction">ALL RED</span>
+              <span id="stateSyncWarning" class="sync-warning hidden">
+                Desired and actual differ
+              </span>
+            </div>
+            <article id="card-EAST" class="direction-card"></article>
+            <div aria-hidden="true"></div>
+            <article id="card-SOUTH" class="direction-card"></article>
+            <div aria-hidden="true"></div>
+          </div>
+        </section>
+
+        <section class="panel control-panel" aria-labelledby="controlPanelTitle">
+          <h2 id="controlPanelTitle" class="panel-title">Operator controls</h2>
+
+          <div class="stress-row">
+            <div class="stress-copy">
+              <h3 class="stress-title">Concurrency check</h3>
+              <p class="stress-description">
+                Send simultaneous telemetry, control, emergency, and duplicate-event requests.
+              </p>
+            </div>
+            <button id="stressTestBtn" class="btn" type="button">
+              Run stress test
+            </button>
+          </div>
+
+          <div class="control-group">
+            <h3 class="group-heading">Vehicle telemetry</h3>
+            <div class="control-row">
+              <select id="simDirection" class="field" aria-label="Telemetry direction">
+                <option>NORTH</option>
+                <option>SOUTH</option>
+                <option>EAST</option>
+                <option>WEST</option>
+              </select>
+              <select id="simVehicleType" class="field" aria-label="Vehicle type">
+                <option>TRUCK</option>
+                <option>FORKLIFT</option>
+                <option>EMPLOYEE_VEHICLE</option>
+                <option>EMERGENCY</option>
+              </select>
+            </div>
+            <div class="control-row">
+              <button data-telemetry="VEHICLE_ARRIVED" class="btn btn-primary" type="button">
+                Vehicle arrived
+              </button>
+              <button data-telemetry="VEHICLE_CLEARED" class="btn" type="button">
+                Vehicle cleared
+              </button>
+            </div>
+          </div>
+
+          <div class="control-group">
+            <h3 class="group-heading">Manual override</h3>
+            <div class="control-row">
+              <button data-command="MANUAL_GREEN_REQUEST" class="btn" type="button">
+                Request manual green
+              </button>
+              <button data-command="RETURN_TO_AUTOMATIC" class="btn" type="button">
+                Return to automatic
+              </button>
+            </div>
+          </div>
+
+          <div class="control-group">
+            <h3 class="group-heading">Controller feedback</h3>
+            <div class="control-row control-row--four">
+              <button data-controller="ACK" class="btn" type="button">ACK</button>
+              <button data-controller="DELAYED_ACK" class="btn" type="button">
+                Delay 1.2s
+              </button>
+              <button data-controller="NACK" class="btn btn-danger" type="button">
+                NACK
+              </button>
+              <button data-controller="OFFLINE" class="btn btn-danger" type="button">
+                Offline
+              </button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <section class="panel history-panel" aria-labelledby="historyTitle">
+        <div class="history-heading">
+          <h2 id="historyTitle" class="panel-title">Audit history</h2>
+          <div class="filter-row">
+            <select id="filterMode" class="filter-control" aria-label="Filter by mode">
+              <option value="">All modes</option>
+              <option>AUTOMATIC</option>
+              <option>MANUAL</option>
+              <option>EMERGENCY</option>
+              <option>DEGRADED</option>
+            </select>
+            <select
+              id="filterDirection"
+              class="filter-control"
+              aria-label="Filter by direction"
+            >
+              <option value="">All directions</option>
+              <option>NORTH</option>
+              <option>SOUTH</option>
+              <option>EAST</option>
+              <option>WEST</option>
+              <option>ALL</option>
+            </select>
+            <input
+              id="filterEventType"
+              class="filter-control filter-text"
+              type="text"
+              placeholder="Filter event type"
+              aria-label="Filter by event type"
+            />
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">ID</th>
+                <th scope="col">Time</th>
+                <th scope="col">Event type</th>
+                <th scope="col">Direction</th>
+                <th scope="col">Mode</th>
+                <th scope="col">Actor</th>
+                <th scope="col">Summary</th>
+              </tr>
+            </thead>
+            <tbody id="auditTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <script>
+      const API_BASE = "/api";
+      const DIRECTIONS = ["NORTH", "SOUTH", "EAST", "WEST"];
+      const sequenceByDirection = Object.fromEntries(
+        DIRECTIONS.map((direction) => [direction, 1])
+      );
+      let currentJunctionId = "junction-a";
+      let eventSource;
+      let historyTimer;
+
+      const element = (id) => document.getElementById(id);
+
+      function escapeHtml(value) {
+        return String(value ?? "").replace(/[&<>"']/g, (char) => ({
+          "&": "&amp;",
+          "<": "&lt;",
+          ">": "&gt;",
+          '"': "&quot;",
+          "'": "&#39;",
+        })[char]);
+      }
+
+      function errorMessage(error) {
+        return error instanceof Error ? error.message : String(error);
+      }
+
+      function showError(message) {
+        element("statusBanner").classList.add("hidden");
+        element("errorText").textContent = message;
+        element("errorBanner").classList.remove("hidden");
+      }
+
+      function showStatus(message) {
+        element("errorBanner").classList.add("hidden");
+        element("statusBanner").textContent = message;
+        element("statusBanner").classList.remove("hidden");
+      }
+
+      async function requestJson(path, options = {}) {
+        const response = await fetch(path, {
+          ...options,
+          headers: {
+            ...(options.body ? { "Content-Type": "application/json" } : {}),
+            ...options.headers,
+          },
+        });
+        const data = await response.json().catch(() => null);
+        if (!response.ok) {
+          throw new Error(data?.error || `Request failed (${response.status})`);
+        }
+        return data;
+      }
+
+      function signalClass(color) {
+        if (color === "GREEN") return "lamp--green";
+        if (color === "YELLOW") return "lamp--yellow";
+        return "lamp--red";
+      }
+
+      function renderState(payload) {
+        const junction = payload.junction;
+        if (!junction) return;
+
+        if (Array.isArray(payload.junctions)) {
+          const select = element("junctionSelect");
+          const options = payload.junctions
+            .map(
+              (item) =>
+                `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)} (${escapeHtml(item.id)})</option>`
+            )
+            .join("");
+          if (select.innerHTML !== options) select.innerHTML = options;
+          select.value = junction.id;
+        }
+
+        currentJunctionId = junction.id;
+        element("activeJunctionTitle").textContent =
+          `${junction.name} (${junction.id})`;
+        element("phaseBadge").textContent = junction.phase;
+        element("targetDirBadge").textContent = junction.targetDirection || "NONE";
+        element("centerActiveDir").textContent = junction.activeDirection
+          ? `${junction.activeDirection} active`
+          : "ALL RED";
+
+        const modeClasses = {
+          AUTOMATIC: "state-badge--automatic",
+          MANUAL: "state-badge--manual",
+          EMERGENCY: "state-badge--emergency",
+          DEGRADED: "state-badge--degraded",
+        };
+        const modeBadge = element("modeBadge");
+        modeBadge.textContent = junction.mode;
+        modeBadge.className =
+          `state-badge ${modeClasses[junction.mode] || ""}`;
+
+        const controllerBadge = element("controllerBadge");
+        controllerBadge.textContent =
+          `PLC: ${junction.controllerStatus} · ${junction.lastCommandStatus || "IDLE"}`;
+        controllerBadge.className =
+          `state-badge state-badge--${junction.controllerStatus === "ONLINE" ? "online" : "offline"}`;
+
+        const diverged =
+          JSON.stringify(junction.desiredSignals) !==
+          JSON.stringify(junction.actualSignals);
+        element("stateSyncWarning").classList.toggle("hidden", !diverged);
+
+        const queues = payload.queues || [];
+        for (const direction of DIRECTIONS) {
+          const queue = queues.find((item) => item.direction === direction);
+          if (queue) {
+            sequenceByDirection[direction] = Math.max(
+              sequenceByDirection[direction],
+              queue.lastSequenceNo + 1
+            );
+          }
+
+          const desired = junction.desiredSignals[direction];
+          const actual = junction.actualSignals[direction];
+          const priority = queue?.highestPriorityVehicle;
+          element(`card-${direction}`).innerHTML = `
+            <h3 class="direction-name">${direction}</h3>
+            <div class="signal-pair">
+              <div class="signal-reading">
+                <span class="lamp ${signalClass(desired)}" role="img" aria-label="Desired ${escapeHtml(desired)}"></span>
+                <span>Desired</span>
+              </div>
+              <div class="signal-reading">
+                <span class="lamp ${signalClass(actual)}" role="img" aria-label="Actual ${escapeHtml(actual)}"></span>
+                <span>Actual</span>
+              </div>
+            </div>
+            <div class="queue-summary">
+              <span>Queue <strong class="queue-count mono">${queue?.queueCount ?? 0}</strong></span>
+              ${priority ? `<span class="queue-priority">${escapeHtml(priority)}</span>` : ""}
+            </div>`;
+        }
+
+        queueHistoryFetch();
+      }
+
+      function setConnectionState(state, message) {
+        const indicator = element("sseIndicator");
+        indicator.className = `connection-dot is-${state}`;
+        element("sseStatus").textContent = message;
+      }
+
+      function connectStream(junctionId) {
+        eventSource?.close();
+        setConnectionState("connecting", "Connecting to live state");
+        eventSource = new EventSource(
+          `${API_BASE}/stream?junction_id=${encodeURIComponent(junctionId)}`
+        );
+        eventSource.onopen = () => {
+          setConnectionState("connected", "Live state");
+          element("errorBanner").classList.add("hidden");
+        };
+        eventSource.addEventListener("state", (event) => {
+          try {
+            renderState(JSON.parse(event.data));
+          } catch (error) {
+            showError(`Could not read live state: ${errorMessage(error)}`);
+          }
+        });
+        eventSource.addEventListener("error", (event) => {
+          if (event.data) {
+            try {
+              const payload = JSON.parse(event.data);
+              showError(payload.error || "The selected junction could not be loaded");
+            } catch {
+              showError("The selected junction could not be loaded");
+            }
+          }
+        });
+        eventSource.onerror = () => {
+          setConnectionState("disconnected", "Reconnecting to live state");
+          showError("The live connection was interrupted. Reconnecting automatically");
+        };
+      }
+
+      async function sendTelemetry(eventType) {
+        const direction = element("simDirection").value;
+        const vehicleType = element("simVehicleType").value;
+        const sequenceNo = sequenceByDirection[direction]++;
+        await requestJson(`${API_BASE}/telemetry/events`, {
+          method: "POST",
+          body: JSON.stringify({
+            event_id: crypto.randomUUID(),
+            junction_id: currentJunctionId,
+            vehicle_id: `${vehicleType.slice(0, 3)}-${crypto.randomUUID().slice(0, 8)}`,
+            vehicle_type: vehicleType,
+            direction,
+            event_type: eventType,
+            sequence_no: sequenceNo,
+            timestamp: new Date().toISOString(),
+          }),
+        });
+      }
+
+      async function sendCommand(command) {
+        const direction = element("simDirection").value;
+        await requestJson(
+          `${API_BASE}/junctions/${encodeURIComponent(currentJunctionId)}/commands`,
+          {
+            method: "POST",
+            body: JSON.stringify({
+              command,
+              ...(command === "MANUAL_GREEN_REQUEST" ? { direction } : {}),
+            }),
+          }
+        );
+      }
+
+      async function sendControllerFeedback(response) {
+        await requestJson(`${API_BASE}/controller/ack`, {
+          method: "POST",
+          body: JSON.stringify({
+            junction_id: currentJunctionId,
+            response,
+            ...(response === "DELAYED_ACK" ? { delay_ms: 1200 } : {}),
+          }),
+        });
+      }
+
+      async function runConcurrentStressTest() {
+        const button = element("stressTestBtn");
+        button.disabled = true;
+        button.textContent = "Running";
+        const duplicateId = crypto.randomUUID();
+        const northSequence = sequenceByDirection.NORTH++;
+        const eastSequence = sequenceByDirection.EAST++;
+        const westSequence = sequenceByDirection.WEST++;
+        const makeTelemetry = (
+          eventId,
+          vehicleId,
+          vehicleType,
+          direction,
+          sequenceNo
+        ) =>
+          requestJson(`${API_BASE}/telemetry/events`, {
+            method: "POST",
+            body: JSON.stringify({
+              event_id: eventId,
+              junction_id: currentJunctionId,
+              vehicle_id: vehicleId,
+              vehicle_type: vehicleType,
+              direction,
+              event_type: "VEHICLE_ARRIVED",
+              sequence_no: sequenceNo,
+              timestamp: new Date().toISOString(),
+            }),
+          });
+
+        const actions = [
+          makeTelemetry(duplicateId, "TRK-STRESS-1", "TRUCK", "NORTH", northSequence),
+          makeTelemetry(duplicateId, "TRK-STRESS-1", "TRUCK", "NORTH", northSequence),
+          requestJson(
+            `${API_BASE}/junctions/${encodeURIComponent(currentJunctionId)}/commands`,
+            {
+              method: "POST",
+              body: JSON.stringify({
+                command: "MANUAL_GREEN_REQUEST",
+                direction: "EAST",
+                force_preempt_manual: true,
+              }),
+            }
+          ),
+          makeTelemetry(
+            crypto.randomUUID(),
+            "EMG-STRESS-911",
+            "EMERGENCY",
+            "WEST",
+            westSequence
+          ),
+          makeTelemetry(
+            crypto.randomUUID(),
+            "FRK-STRESS-2",
+            "FORKLIFT",
+            "EAST",
+            eastSequence
+          ),
+        ];
+
+        try {
+          const results = await Promise.allSettled(actions);
+          const failures = results.filter(
+            (result) => result.status === "rejected"
+          );
+          if (failures.length) {
+            const firstFailure = failures[0];
+            showError(
+              `Stress test completed with ${failures.length} rejected requests: ${errorMessage(firstFailure.reason)}`
+            );
+          } else {
+            showStatus(
+              "Concurrent stress test completed. Review the audit history for results"
+            );
+          }
+        } finally {
+          button.disabled = false;
+          button.textContent = "Run stress test";
+        }
+      }
+
+      async function fetchFilteredHistory() {
+        const params = new URLSearchParams({ limit: "30" });
+        const mode = element("filterMode").value;
+        const direction = element("filterDirection").value;
+        const eventType = element("filterEventType").value.trim();
+        if (mode) params.set("mode", mode);
+        if (direction) params.set("direction", direction);
+        if (eventType) params.set("event_type", eventType);
+
+        try {
+          const data = await requestJson(
+            `${API_BASE}/junctions/${encodeURIComponent(currentJunctionId)}/history?${params}`
+          );
+          const rows = (data.logs || [])
+            .map(
+              (log) => `
+                <tr>
+                  <td class="table-meta mono">#${escapeHtml(log.id)}</td>
+                  <td class="table-meta mono">${escapeHtml(new Date(log.createdAt).toLocaleTimeString())}</td>
+                  <td>${escapeHtml(log.eventType)}</td>
+                  <td>${escapeHtml(log.direction || "—")}</td>
+                  <td>${escapeHtml(log.mode)}</td>
+                  <td class="table-meta">${escapeHtml(log.actor)}</td>
+                  <td>${escapeHtml(log.summary)}</td>
+                </tr>`
+            )
+            .join("");
+          element("auditTableBody").innerHTML =
+            rows ||
+            '<tr><td class="table-empty" colspan="7">No audit entries match these filters</td></tr>';
+        } catch (error) {
+          showError(`Could not load audit history: ${errorMessage(error)}`);
+        }
+      }
+
+      function queueHistoryFetch() {
+        clearTimeout(historyTimer);
+        historyTimer = setTimeout(() => void fetchFilteredHistory(), 180);
+      }
+
+      element("dismissBanner").addEventListener("click", () => {
+        element("errorBanner").classList.add("hidden");
+      });
+      element("junctionSelect").addEventListener("change", (event) => {
+        currentJunctionId = event.target.value;
+        connectStream(currentJunctionId);
+      });
+      element("createJunctionForm").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        try {
+          const data = await requestJson(`${API_BASE}/junctions`, {
+            method: "POST",
+            body: JSON.stringify({
+              id: element("newJunctionId").value.trim(),
+              name: element("newJunctionName").value.trim(),
+            }),
+          });
+          currentJunctionId = data.junction.id;
+          element("createJunctionForm").reset();
+          connectStream(currentJunctionId);
+          showStatus(`Created junction ${currentJunctionId}`);
+        } catch (error) {
+          showError(`Could not create junction: ${errorMessage(error)}`);
+        }
+      });
+      document.querySelectorAll("[data-telemetry]").forEach((button) => {
+        button.addEventListener("click", async () => {
+          try {
+            await sendTelemetry(button.dataset.telemetry);
+          } catch (error) {
+            showError(`Telemetry request failed: ${errorMessage(error)}`);
+          }
+        });
+      });
+      document.querySelectorAll("[data-command]").forEach((button) => {
+        button.addEventListener("click", async () => {
+          try {
+            await sendCommand(button.dataset.command);
+          } catch (error) {
+            showError(`Operator command failed: ${errorMessage(error)}`);
+          }
+        });
+      });
+      document.querySelectorAll("[data-controller]").forEach((button) => {
+        button.addEventListener("click", async () => {
+          try {
+            await sendControllerFeedback(button.dataset.controller);
+          } catch (error) {
+            showError(`Controller feedback failed: ${errorMessage(error)}`);
+          }
+        });
+      });
+      element("stressTestBtn").addEventListener("click", runConcurrentStressTest);
+      ["filterMode", "filterDirection"].forEach((id) => {
+        element(id).addEventListener("change", fetchFilteredHistory);
+      });
+      element("filterEventType").addEventListener("input", queueHistoryFetch);
+
+      connectStream(currentJunctionId);
+    </script>
+  </body>
+</html>
