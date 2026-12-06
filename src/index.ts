@@ -8,6 +8,12 @@ import {
   ValidationError,
 } from "elysia";
 import { api } from "./api";
+import { ensureDefaultJunctionSeeded } from "./db/seed";
+import { junctionRunner } from "./engine/runner";
+
+// Ensure default Junction A exists before accepting traffic
+ensureDefaultJunctionSeeded();
+junctionRunner.start();
 
 const app = new Elysia()
   .use(cors())
