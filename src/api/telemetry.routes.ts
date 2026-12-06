@@ -7,6 +7,7 @@ import {
   junctions,
   telemetryEvents,
 } from "../db/schema";
+import { ErrorResponseSchema } from "./schemas/response.schemas";
 
 const TelemetryBodySchema = t.Object({
   event_id: t.String({ minLength: 1 }),
@@ -30,12 +31,82 @@ const TelemetryBodySchema = t.Object({
   ]),
   sequence_no: t.Integer({ minimum: 1 }),
   timestamp: t.String({ format: "date-time" }),
+}, {
+  examples: [
+    {
+      event_id: "event-001",
+      junction_id: "junction-a",
+      vehicle_id: "vehicle-42",
+      vehicle_type: "TRUCK",
+      direction: "NORTH",
+      event_type: "VEHICLE_ARRIVED",
+      sequence_no: 18,
+      timestamp: "2026-12-06T13:59:55.000Z",
+    },
+  ],
 });
 
-export const telemetry = new Elysia({ prefix: "/telemetry" }).post(
+export const telemetry = new Elysia({ prefix: "/telemetry" })
+  .post(
   "/events",
   {
     body: TelemetryBodySchema,
+    response: {
+      200: t.Union([
+        t.Object({
+          ok: t.Literal(true),
+          status: t.Literal("DUPLICATE"),
+          event_id: t.String(),
+          message: t.String(),
+        }, {
+          examples: [
+            {
+              ok: true,
+              status: "DUPLICATE",
+              event_id: "event-001",
+              message: "Event already processed",
+            },
+          ],
+        }),
+        t.Object({
+          ok: t.Literal(true),
+          status: t.Literal("OUT_OF_ORDER_IGNORED"),
+          event_id: t.String(),
+        }, {
+          examples: [
+            {
+              ok: true,
+              status: "OUT_OF_ORDER_IGNORED",
+              event_id: "event-002",
+            },
+          ],
+        }),
+        t.Object({
+          ok: t.Literal(true),
+          status: t.Literal("APPLIED"),
+          event_id: t.String(),
+          direction: t.Union([
+            t.Literal("NORTH"),
+            t.Literal("SOUTH"),
+            t.Literal("EAST"),
+            t.Literal("WEST"),
+          ]),
+          queue_count: t.Number(),
+        }, {
+          examples: [
+            {
+              ok: true,
+              status: "APPLIED",
+              event_id: "event-001",
+              direction: "NORTH",
+              queue_count: 2,
+            },
+          ],
+        }),
+      ]),
+      400: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+    },
     detail: {
       tags: ["Telemetry"],
       summary: "Ingest idempotent vehicle arrival and clearance telemetry",

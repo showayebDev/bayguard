@@ -6,8 +6,18 @@ import {
   junctionQueues,
   junctions,
   type Direction,
+  type JunctionMode,
   type SignalMap,
 } from "../db/schema";
+import {
+  AuditLogResponseExample,
+  AuditLogResponseSchema,
+  ErrorResponseSchema,
+  JunctionQueueResponseExample,
+  JunctionQueueResponseSchema,
+  JunctionResponseExample,
+  JunctionResponseSchema,
+} from "./schemas/response.schemas";
 
 const ALL_RED_SIGNALS: SignalMap = {
   NORTH: "RED",
@@ -33,6 +43,15 @@ const CreateJunctionBodySchema = t.Object({
     t.Union([t.Literal("ONLINE"), t.Literal("OFFLINE")])
   ),
   operator_id: t.Optional(t.String({ minLength: 1, maxLength: 64 })),
+}, {
+  examples: [
+    {
+      id: "junction-a",
+      name: "Main Factory Junction",
+      initial_controller_status: "ONLINE",
+      operator_id: "operator-1",
+    },
+  ],
 });
 
 const CommandBodySchema = t.Object({
@@ -53,6 +72,20 @@ const CommandBodySchema = t.Object({
   force_preempt_manual: t.Optional(t.Boolean()),
   operator_id: t.Optional(t.String({ minLength: 1 })),
   reason: t.Optional(t.String({ maxLength: 256 })),
+}, {
+  examples: [
+    {
+      command: "MANUAL_GREEN_REQUEST",
+      direction: "NORTH",
+      duration_seconds: 30,
+      operator_id: "operator-1",
+      reason: "Clear queued traffic",
+    },
+    {
+      command: "RETURN_TO_AUTOMATIC",
+      operator_id: "operator-1",
+    },
+  ],
 });
 
 function buildSignalMapForDirection(
@@ -71,6 +104,16 @@ export const junctionRoutes = new Elysia({ prefix: "/junctions" })
   .get(
     "/",
     {
+      response: {
+        200: t.Object({
+          ok: t.Literal(true),
+          junctions: t.Array(JunctionResponseSchema),
+        }, {
+          examples: [
+            { ok: true, junctions: [JunctionResponseExample] },
+          ],
+        }),
+      },
       detail: {
         tags: ["Junctions"],
         summary: "List all configured junctions",
@@ -85,6 +128,22 @@ export const junctionRoutes = new Elysia({ prefix: "/junctions" })
     "/",
     {
       body: CreateJunctionBodySchema,
+      response: {
+        201: t.Object({
+          ok: t.Literal(true),
+          junction: JunctionResponseSchema,
+          queues: t.Array(JunctionQueueResponseSchema),
+        }, {
+          examples: [
+            {
+              ok: true,
+              junction: JunctionResponseExample,
+              queues: [JunctionQueueResponseExample],
+            },
+          ],
+        }),
+        409: ErrorResponseSchema,
+      },
       detail: {
         tags: ["Junctions"],
         summary: "Dynamically create and configure a new factory junction",
@@ -187,8 +246,26 @@ export const junctionRoutes = new Elysia({ prefix: "/junctions" })
     "/:id",
     {
       params: t.Object({
-        id: t.String({ minLength: 1 }),
+        id: t.String({ minLength: 1, examples: ["junction-a"] }),
+      }, {
+        examples: [{ id: "junction-a" }],
       }),
+      response: {
+        200: t.Object({
+          ok: t.Literal(true),
+          junction: JunctionResponseSchema,
+          queues: t.Array(JunctionQueueResponseSchema),
+        }, {
+          examples: [
+            {
+              ok: true,
+              junction: JunctionResponseExample,
+              queues: [JunctionQueueResponseExample],
+            },
+          ],
+        }),
+        404: ErrorResponseSchema,
+      },
       detail: {
         tags: ["Junctions"],
         summary: "Get current state and directional queues for a junction",
@@ -217,9 +294,52 @@ export const junctionRoutes = new Elysia({ prefix: "/junctions" })
     "/:id/commands",
     {
       params: t.Object({
-        id: t.String({ minLength: 1 }),
+        id: t.String({ minLength: 1, examples: ["junction-a"] }),
+      }, {
+        examples: [{ id: "junction-a" }],
       }),
       body: CommandBodySchema,
+      response: {
+        200: t.Union([
+          t.Object({
+            ok: t.Literal(true),
+            status: t.Literal("NO_OP"),
+            message: t.String(),
+            junction: JunctionResponseSchema,
+          }, {
+            examples: [
+              {
+                ok: true,
+                status: "NO_OP",
+                message: "Junction is already in AUTOMATIC mode",
+                junction: JunctionResponseExample,
+              },
+            ],
+          }),
+          t.Object({
+            ok: t.Literal(true),
+            status: t.Union([
+              t.Literal("APPLIED"),
+              t.Literal("EXTENDED"),
+              t.Literal("TRANSITION_STARTED"),
+            ]),
+            command_id: t.String(),
+            junction: JunctionResponseSchema,
+          }, {
+            examples: [
+              {
+                ok: true,
+                status: "TRANSITION_STARTED",
+                command_id: "command-002",
+                junction: JunctionResponseExample,
+              },
+            ],
+          }),
+        ]),
+        400: ErrorResponseSchema,
+        404: ErrorResponseSchema,
+        409: ErrorResponseSchema,
+      },
       detail: {
         tags: ["Junctions"],
         summary:
@@ -518,36 +638,108 @@ export const junctionRoutes = new Elysia({ prefix: "/junctions" })
     "/:id/history",
     {
       params: t.Object({
-        id: t.String({ minLength: 1 }),
+        id: t.String({ minLength: 1, examples: ["junction-a"] }),
+      }, {
+        examples: [{ id: "junction-a" }],
       }),
       query: t.Object({
-        event_type: t.Optional(t.String({ minLength: 1 })),
+        event_type: t.Optional(
+          t.String({ minLength: 1, examples: ["VEHICLE_ARRIVED"] })
+        ),
         direction: t.Optional(
-          t.Union([
-            t.Literal("NORTH"),
-            t.Literal("SOUTH"),
-            t.Literal("EAST"),
-            t.Literal("WEST"),
-            t.Literal("ALL"),
-          ])
+          t.Enum(
+            {
+              NORTH: "NORTH",
+              SOUTH: "SOUTH",
+              EAST: "EAST",
+              WEST: "WEST",
+              ALL: "ALL",
+            },
+            { examples: ["NORTH"] }
+          )
         ),
         mode: t.Optional(
-          t.Union([
-            t.Literal("AUTOMATIC"),
-            t.Literal("MANUAL"),
-            t.Literal("EMERGENCY"),
-            t.Literal("DEGRADED"),
-          ])
+          t.Enum(
+            {
+              AUTOMATIC: "AUTOMATIC",
+              MANUAL: "MANUAL",
+              EMERGENCY: "EMERGENCY",
+              DEGRADED: "DEGRADED",
+            },
+            { examples: ["AUTOMATIC"] }
+          )
         ),
-        limit: t.Optional(t.Numeric({ minimum: 1, maximum: 500 })),
-        offset: t.Optional(t.Numeric({ minimum: 0 })),
+        limit: t.Optional(
+          t.Numeric({ minimum: 1, maximum: 500, examples: [50] })
+        ),
+        offset: t.Optional(t.Numeric({ minimum: 0, examples: [0] })),
+      }, {
+        examples: [
+          {
+            event_type: "VEHICLE_ARRIVED",
+            direction: "NORTH",
+            mode: "AUTOMATIC",
+            limit: 50,
+            offset: 0,
+          },
+        ],
       }),
+      response: {
+        200: t.Object({
+          ok: t.Literal(true),
+          junction_id: t.String(),
+          filters: t.Object({
+            event_type: t.Nullable(t.String()),
+            direction: t.Nullable(
+              t.Union([
+                t.Literal("NORTH"),
+                t.Literal("SOUTH"),
+                t.Literal("EAST"),
+                t.Literal("WEST"),
+                t.Literal("ALL"),
+              ])
+            ),
+            mode: t.Nullable(
+              t.Union([
+                t.Literal("AUTOMATIC"),
+                t.Literal("MANUAL"),
+                t.Literal("EMERGENCY"),
+                t.Literal("DEGRADED"),
+              ])
+            ),
+          }),
+          pagination: t.Object({
+            limit: t.Number(),
+            offset: t.Number(),
+            count: t.Number(),
+          }),
+          logs: t.Array(AuditLogResponseSchema),
+        }, {
+          examples: [
+            {
+              ok: true,
+              junction_id: "junction-a",
+              filters: {
+                event_type: "VEHICLE_ARRIVED",
+                direction: "NORTH",
+                mode: "AUTOMATIC",
+              },
+              pagination: { limit: 50, offset: 0, count: 1 },
+              logs: [AuditLogResponseExample],
+            },
+          ],
+        }),
+        404: ErrorResponseSchema,
+      },
       detail: {
         tags: ["Audit"],
         summary: "Retrieve filterable immutable audit logs for a specific junction",
       },
     },
     async ({ params: { id }, query, status }) => {
+      const direction = query.direction as Direction | "ALL" | undefined;
+      const mode = query.mode as JunctionMode | undefined;
+
       // 1. Verify junction exists before querying logs
       const [junction] = await db
         .select({ id: junctions.id })
@@ -568,11 +760,11 @@ export const junctionRoutes = new Elysia({ prefix: "/junctions" })
       if (query.event_type) {
         conditions.push(eq(auditLogs.eventType, query.event_type.trim()));
       }
-      if (query.direction) {
-        conditions.push(eq(auditLogs.direction, query.direction));
+      if (direction) {
+        conditions.push(eq(auditLogs.direction, direction));
       }
-      if (query.mode) {
-        conditions.push(eq(auditLogs.mode, query.mode));
+      if (mode) {
+        conditions.push(eq(auditLogs.mode, mode));
       }
 
       const limit = query.limit ?? 100;
@@ -592,8 +784,8 @@ export const junctionRoutes = new Elysia({ prefix: "/junctions" })
         junction_id: id,
         filters: {
           event_type: query.event_type ?? null,
-          direction: query.direction ?? null,
-          mode: query.mode ?? null,
+          direction: direction ?? null,
+          mode: mode ?? null,
         },
         pagination: {
           limit,

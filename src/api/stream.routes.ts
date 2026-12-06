@@ -9,8 +9,19 @@ export const streamRoutes = new Elysia({ prefix: "/stream" }).get(
   "/",
   {
     query: t.Object({
-      junction_id: t.Optional(t.String({ minLength: 1 })),
+      junction_id: t.Optional(
+        t.String({ minLength: 1, examples: ["junction-a"] })
+      ),
+    }, {
+      examples: [{ junction_id: "junction-a" }],
     }),
+    response: {
+      200: t.Any({
+        examples: [
+          "event: error\ndata: {\"ok\":false,\"error\":\"Junction 'junction-a' not found\"}\n\n",
+        ],
+      }),
+    },
     detail: {
       tags: ["Stream"],
       summary: "Real-time Server-Sent Events (SSE) stream for live junction state",

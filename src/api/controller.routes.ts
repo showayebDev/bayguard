@@ -2,6 +2,11 @@ import { Elysia, t } from "elysia";
 import { and, eq } from "drizzle-orm";
 import { db } from "../db/db";
 import { auditLogs, junctions, type SignalMap } from "../db/schema";
+import {
+  ErrorResponseSchema,
+  JunctionResponseExample,
+  JunctionResponseSchema,
+} from "./schemas/response.schemas";
 
 const ALL_RED_SIGNALS: SignalMap = {
   NORTH: "RED",
@@ -23,12 +28,65 @@ const ControllerAckBodySchema = t.Object({
   ]),
   delay_ms: t.Optional(t.Integer({ minimum: 1, maximum: 30_000 })),
   reason: t.Optional(t.String({ maxLength: 256 })),
+}, {
+  examples: [
+    {
+      junction_id: "junction-a",
+      command_id: "command-001",
+      response: "ACK",
+    },
+    {
+      junction_id: "junction-a",
+      command_id: "command-002",
+      response: "DELAYED_ACK",
+      delay_ms: 1500,
+    },
+  ],
 });
 
-export const controllerRoutes = new Elysia({ prefix: "/controller" }).post(
+export const controllerRoutes = new Elysia({ prefix: "/controller" })
+  .post(
   "/ack",
   {
     body: ControllerAckBodySchema,
+    response: {
+      200: t.Object({
+        ok: t.Literal(true),
+        status: t.Union([
+          t.Literal("ACK_APPLIED"),
+          t.Literal("TIMEOUT_DEGRADED"),
+          t.Literal("FAIL_SAFE_TRIGGERED"),
+        ]),
+        junction: JunctionResponseSchema,
+      }, {
+        examples: [
+          {
+            ok: true,
+            status: "ACK_APPLIED",
+            junction: JunctionResponseExample,
+          },
+        ],
+      }),
+      202: t.Object({
+        ok: t.Literal(true),
+        status: t.Literal("DELAYED_ACK_ACCEPTED"),
+        delay_ms: t.Number(),
+        command_id: t.String(),
+        junction: JunctionResponseSchema,
+      }, {
+        examples: [
+          {
+            ok: true,
+            status: "DELAYED_ACK_ACCEPTED",
+            delay_ms: 1500,
+            command_id: "command-001",
+            junction: JunctionResponseExample,
+          },
+        ],
+      }),
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+    },
     detail: {
       tags: ["Controller"],
       summary:
