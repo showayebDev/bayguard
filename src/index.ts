@@ -19,6 +19,10 @@ const app = new Elysia()
   .use(cors())
   .use(
     openapi({
+      enabled: process.env.NODE_ENV === "development",
+      scalar: {
+        url: "/openapi/json",
+      },
       documentation: {
         info: {
           title: "BayInterlock — Factory Traffic & Bay Interlock API",
