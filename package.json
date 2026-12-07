@@ -1,6 +1,6 @@
 {
   "name": "bayguard",
-  "version": "1.0.50",
+  "version": "1.0.51",
   "scripts": {
     "typecheck": "bunx tsc --noEmit",
     "test": "bun test",
